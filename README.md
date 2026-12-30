@@ -1,6 +1,6 @@
 # ManualReloading
 
-A client mod for **SPT 5.0.1** and **SPT 4.1.7** that splits the reload into steps you do yourself, inspired by *Beyond Citadel*.
+A client mod for **SPT 5.0.1** and **SPT 4.1.7** that splits the reload into steps you do yourself, inspired by *Beyond Citadel*. Idea/suggestion by DocTahFrek
 
 ## What it does
 
