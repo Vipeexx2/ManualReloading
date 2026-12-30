@@ -2,6 +2,8 @@
 
 A client mod for **SPT 5.0.1** and **SPT 4.1.7** that splits the reload into steps you do yourself, inspired by *Beyond Citadel*. Idea/suggestion by DocTahFrek
 
+![Taking the magazine out, putting the next one in and racking the gun by hand](media/showcase.gif)
+
 ## What it does
 
 1. **Magazine out.** Press Tarkov's *Detach magazine* key. The gun stays in the reload position.
