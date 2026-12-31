@@ -8,6 +8,7 @@ using Controller = EFT.Player.FirearmController;
 using Idling = EFT.Player.FirearmController.Idling;
 using InsertMag = EFT.Player.FirearmController.InsertMagOperation;
 using InsertMagResult = EFT.Player.FirearmController.InsertMagResult;
+using UtilityOperation = EFT.Player.FirearmController.UtilityOperation;
 using ReloadMag = EFT.Player.FirearmController.ReloadExternalMagOperation;
 using ReloadMagResult = EFT.Player.FirearmController.ReloadExternalMagResult;
 using Rechamber = EFT.Player.FirearmController.RechamberOperation;
@@ -166,6 +167,12 @@ public sealed class InputPatch : ModulePatch
             return true;
         }
 
+        if (command == ECommand.ReloadWeapon && ReloadsFromCheck(controller) && Magazines.MustDrop(controller))
+        {
+            translator.QuickReload();
+            return true;
+        }
+
         if (!CanReload(controller))
         {
             return false;
@@ -210,6 +217,12 @@ public sealed class InputPatch : ModulePatch
                 Step.DropsBelt(controller, translator);
             }
 
+            return true;
+        }
+
+        if (loaded && Plugin.ManualMagazines.Value && command == ECommand.ReloadWeapon && Magazines.MustDrop(controller))
+        {
+            Magazines.DropAndReload(translator);
             return true;
         }
 
@@ -332,7 +345,18 @@ public sealed class InputPatch : ModulePatch
         return false;
     }
 
+    /// <summary>
+    /// The magazine is in the hand for a check, and the mod Magazine Check Interrupt lets a reload start from there. That
+    /// goes its own way: the old magazine is already out, so the reload key puts the next one in. In the normal game a
+    /// check never lets a reload start.
+    /// </summary>
+    internal static bool ReloadsFromCheck(Controller controller) =>
+        controller.CurrentOperation?.TryCast<UtilityOperation>() != null && GameCanReload(controller);
+
     internal static bool CanReload(Controller controller) =>
+        controller.CurrentOperation?.TryCast<UtilityOperation>() == null && GameCanReload(controller);
+
+    private static bool GameCanReload(Controller controller) =>
 #if SPT5
         controller.CanStartReload(false);
 #else

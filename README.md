@@ -29,8 +29,8 @@ Pump shotguns, the Mosin and other guns loaded round by round keep their normal 
 
 | Key | Action |
 |---|---|
-| Detach magazine | Take the magazine out. Without space for it, it stays in the gun |
-| Reload weapon | Put the next magazine in |
+| Detach magazine | Take the magazine out. Without space for it, it drops to the ground |
+| Reload weapon | Put the next magazine in. With [Magazine Check Interrupt](https://sp-mod.com/mod/2643/magazine-check-interrupt), also while you hold the magazine to check it |
 | Unload chamber | Rack the gun. Throws out a round that is already in the chamber. Closes a belt-fed or break-action gun that is open |
 | Rack Key (set it in F12) | The same |
 | Fire | While the magazine comes out: cancel and drop it to the ground. While the gun waits in the reload position: bring it back up. Can also do the next step, see F12 |

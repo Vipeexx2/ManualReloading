@@ -58,15 +58,19 @@ internal static class Magazines
         _putAway = null;
         if (!drop)
         {
-            // Without space for it the magazine stays in, as with the game's own key.
-            if (!translator.UnloadMag())
+            if (translator.UnloadMag())
             {
-                Plugin.LogSource.LogInfo("The magazine stays in, the game can't put it away. Is there space for it?");
-                return false;
+                _putAway = old;
+                return true;
             }
 
-            _putAway = old;
-            return true;
+            // The game would keep it in the gun. If the only problem is that no pocket has space, it falls to the ground.
+            var weapon = controller.Item;
+            if (old == null || weapon.MalfState.State == Weapon.EMalfunctionState.Feed
+                || controller._player.MovementContext.StationaryWeapon != null || HasSpace(controller._player, old))
+            {
+                return false;
+            }
         }
 
         var player = controller._player;
@@ -77,6 +81,47 @@ internal static class Magazines
 
         player.InventoryController.ThrowItem(old, false, Callbacks.Nothing);
         return true;
+    }
+
+    /// <summary>The reload key would take the magazine out, but there is no space for it.</summary>
+    public static bool MustDrop(Controller controller) =>
+        controller.Item.GetCurrentMagazine() is { } magazine && !HasSpace(controller._player, magazine);
+
+    /// <summary>Asks the game the same as it does itself before it puts a magazine away.</summary>
+    private static bool HasSpace(Player player, Magazine magazine)
+    {
+        var grids = player.InventoryController.Inventory.Equipment.GetPrioritizedGridsForUnloadedObject();
+#if SPT5
+        var all = grids.GetEnumerator();
+        var next = all.Cast<Il2CppSystem.Collections.IEnumerator>();
+#else
+        using var all = grids.GetEnumerator();
+        var next = all;
+#endif
+        while (next.MoveNext())
+        {
+            if (all.Current.FindLocationForItem(magazine) != null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The game's own quick reload. It drops the magazine, and UI Fixes does not turn it into a swap.</summary>
+    public static void DropAndReload(FirearmHandsInputTranslator translator)
+    {
+        Key = translator;
+        Quick = true;
+        try
+        {
+            translator.QuickReload();
+        }
+        finally
+        {
+            Key = null;
+        }
     }
 
     /// <summary>The player let go of the magazine that was just taken out, so it falls to the ground.</summary>
