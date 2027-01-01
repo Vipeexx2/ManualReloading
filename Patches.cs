@@ -8,6 +8,7 @@ using Controller = EFT.Player.FirearmController;
 using Idling = EFT.Player.FirearmController.Idling;
 using InsertMag = EFT.Player.FirearmController.InsertMagOperation;
 using InsertMagResult = EFT.Player.FirearmController.InsertMagResult;
+using PullOutMag = EFT.Player.FirearmController.PullOutMagOperation;
 using UtilityOperation = EFT.Player.FirearmController.UtilityOperation;
 using ReloadMag = EFT.Player.FirearmController.ReloadExternalMagOperation;
 using ReloadMagResult = EFT.Player.FirearmController.ReloadExternalMagResult;
@@ -76,6 +77,7 @@ public sealed class InputPatch : ModulePatch
         }
 
         Magazines.Key = null;
+        Magazines.Quick = false;
 
         // Still waiting after the reload key: there was no magazine to put in.
         if (Step.Current is { WaitsForMagazine: true } or { CoverOpened: true } && Step.Current is { } step)
@@ -169,6 +171,12 @@ public sealed class InputPatch : ModulePatch
 
         if (command == ECommand.ReloadWeapon && ReloadsFromCheck(controller) && Magazines.MustDrop(controller))
         {
+            // UI Fixes + MagCheckInterrupt can keep the magazine by swapping it with the next one on normal reload.
+            if (TyfonCompat.SwapsMags)
+            {
+                return false;
+            }
+
             translator.QuickReload();
             return true;
         }
@@ -193,7 +201,32 @@ public sealed class InputPatch : ModulePatch
 
         if (command == ECommand.UnloadMagazine)
         {
-            return loaded && (Step.OpenCover(controller) || Magazines.Unload(controller, translator));
+            if (!loaded)
+            {
+                return false;
+            }
+
+            if (Step.OpenCover(controller))
+            {
+                return true;
+            }
+
+            // With UI Fixes in-place retention on (either always, or when the rig has no free space),
+            // pull the magazine out and wait for reload to perform the in-place swap instead of dropping it.
+            if ((TyfonCompat.AlwaysSwapsMags || Magazines.MustDrop(controller)) && TyfonCompat.CanSwap(controller))
+            {
+                if (Plugin.KeepPose.Value && Step.BeginPendingSwap(controller))
+                {
+                    return true;
+                }
+
+                if (TyfonCompat.TrySwap(controller))
+                {
+                    return true;
+                }
+            }
+
+            return Magazines.Unload(controller, translator);
         }
 
         var oneKey = Keys.EveryStep;
@@ -220,10 +253,33 @@ public sealed class InputPatch : ModulePatch
             return true;
         }
 
-        if (loaded && Plugin.ManualMagazines.Value && command == ECommand.ReloadWeapon && Magazines.MustDrop(controller))
+        if (loaded && Plugin.ManualMagazines.Value && command == ECommand.ReloadWeapon)
         {
-            Magazines.DropAndReload(translator);
-            return true;
+            if ((TyfonCompat.AlwaysSwapsMags || Magazines.MustDrop(controller)) && TyfonCompat.CanSwap(controller))
+            {
+                if (Plugin.KeepPose.Value && Step.BeginPendingSwap(controller))
+                {
+                    return true;
+                }
+
+                if (TyfonCompat.TrySwap(controller))
+                {
+                    return true;
+                }
+            }
+
+            if (Magazines.MustDrop(controller))
+            {
+                if (TyfonCompat.SwapsMags)
+                {
+                    Plugin.LogSource.LogInfo(
+                        $"Keeping magazine in gun on reload: no rig space and in-place swap unavailable ({TyfonCompat.LastFailReason}).");
+                    return true;
+                }
+
+                Magazines.DropAndReload(translator);
+                return true;
+            }
         }
 
         Magazines.Key = translator;
@@ -301,6 +357,20 @@ public sealed class InputPatch : ModulePatch
             // The belt comes out next, with either key. A click closes the cover again.
             if (command is ECommand.UnloadMagazine or ECommand.ReloadWeapon)
             {
+                if ((TyfonCompat.AlwaysSwapsMags || Magazines.MustDrop(controller)) && TyfonCompat.CanSwap(controller))
+                {
+                    if (Plugin.KeepPose.Value && Step.BeginPendingSwap(controller))
+                    {
+                        return true;
+                    }
+
+                    Step.ReleaseForSwap(controller);
+                    if (TyfonCompat.TrySwap(controller))
+                    {
+                        return true;
+                    }
+                }
+
                 Magazines.Unload(controller, translator);
                 return true;
             }
@@ -338,6 +408,16 @@ public sealed class InputPatch : ModulePatch
         if (command == ECommand.QuickReloadWeapon)
         {
             Keys.Press(translator, ECommand.ReloadWeapon); // there is nothing in the gun to drop
+            return true;
+        }
+
+        if (Step.Current!.IsPendingSwap)
+        {
+            if (!Step.CompletePendingSwap(controller))
+            {
+                Step.Current?.GoOn();
+            }
+
             return true;
         }
 
@@ -437,6 +517,11 @@ public sealed class ReloadPatch : ModulePatch
                 return true;
             }
 
+            if (drop && !Magazines.Quick && TyfonCompat.SwapsMags)
+            {
+                return false;
+            }
+
             Magazines.TakeOut(controller, next, drop);
             return false;
         }
@@ -455,6 +540,35 @@ public sealed class QuickReloadPatch : ModulePatch
 
     [PatchPrefix]
     private static bool Prefix(Idling __instance, ref Magazine __0) => ReloadPatch.Run(__instance, ref __0, Magazines.Quick);
+}
+
+/// <summary>
+/// Step 2 of a two-step UI Fixes in-place swap runs ItemManipulator.Swap, whose internal PullOutMagOperation
+/// would otherwise replay the pull-out animation that already finished in Step 1.
+/// </summary>
+public sealed class SkipPullOutForSwapPatch : ModulePatch
+{
+    protected override MethodBase GetTargetMethod() =>
+        AccessTools.Method(typeof(PullOutMag), nameof(PullOutMag.Start),
+            new[] { typeof(Magazine), typeof(Slot), typeof(Callback) });
+
+    [PatchPrefix]
+    private static bool Prefix(PullOutMag __instance, Magazine __0, Slot __1, Callback __2)
+    {
+        if (!TyfonCompat.ConsumeSkipPullOut(__instance.Controller, __0))
+        {
+            return true;
+        }
+
+        __instance._from = __1;
+        __instance._callback = __2;
+        __instance._isMagPulledOut = true;
+        __instance._isMagPutToRig = true;
+        __instance.State = Player.EOperationState.Finished;
+        __instance.Controller.InitiateOperation<Idling>().Start();
+        __2?.Succeed();
+        return false;
+    }
 }
 
 /// <summary>A new magazine goes in with the reload key. Leaves the chamber empty.</summary>
@@ -551,17 +665,23 @@ public sealed class MagazineDraggedInPatch : ModulePatch
     }
 
     [PatchPostfix]
-    private static void Postfix(InsertMag __instance, bool __state)
+    private static void Postfix(InsertMag __instance, InsertMagResult __0, bool __state)
     {
-        if (!Step.StartingCock && Step.Current is { WaitsForMagazine: true } && Step.IsActive(__instance.Controller))
+        var controller = __instance.Controller;
+        if (!Step.StartingCock && Step.Current is { WaitsForMagazine: true } && Step.IsActive(controller))
         {
-            __instance.Controller.FirearmsAnimator.ResetInsertMagInInventoryMode();
-            Step.InsertFromHere(__instance.Controller); // the cover is still open
+            controller.FirearmsAnimator.ResetInsertMagInInventoryMode();
+            Step.InsertFromHere(controller); // the cover is still open
         }
 
-        if (__state)
+        if (!Step.StartingCock)
         {
-            Step.Begin(StepKind.MagazineIn, __instance.Controller, pretendLoaded: true);
+            var loaded = !__state && Plugin.ManualCocking.Value && Guns.Handles(controller)
+                && controller.Item.ChamberAmmoCount > 0 && __0 is { HasNewAmmo: false };
+            if (__state || loaded)
+            {
+                Step.Begin(StepKind.MagazineIn, controller, pretendLoaded: __state);
+            }
         }
     }
 }

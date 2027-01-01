@@ -9,7 +9,8 @@ using BepInEx.Unity.IL2CPP.Configuration;
 
 namespace ManualReloading;
 
-[BepInPlugin("com.vipeexx2.manualreloading", "ManualReloading", "1.0.1")]
+[BepInPlugin("com.vipeexx2.manualreloading", "ManualReloading", "1.0.2")]
+[BepInDependency(TyfonCompat.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
 #if SPT5
 [BepInDependency("com.sptushonka.core", ">=5.0.1")]
 public sealed class Plugin : BasePlugin
@@ -121,6 +122,7 @@ public sealed class Plugin : BaseUnityPlugin
                 new InputPatch(),
                 new ReloadPatch(),
                 new QuickReloadPatch(),
+                new SkipPullOutForSwapPatch(),
                 new MagazineInPatch(),
                 new MagazineDraggedInPatch(),
                 new DrawPatch(),
@@ -148,6 +150,7 @@ public sealed class Plugin : BaseUnityPlugin
                 new DeathPatch(),
                 new AnimationSpeedPatch());
             addRunner();
+            TyfonCompat.Init();
             LogSource.LogInfo("ManualReloading loaded.");
         }
         catch (Exception ex)

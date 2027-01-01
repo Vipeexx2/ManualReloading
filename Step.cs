@@ -1,3 +1,4 @@
+using Comfort.Common;
 using EFT;
 using EFT.InputSystem;
 using EFT.InventoryLogic;
@@ -92,6 +93,13 @@ internal sealed class Step
     private bool _closeNext;
     private bool? _armedBefore;
     private float _leaveAt;
+    private bool _pendingSwap;
+    private Slot? _pendingSwapSlot;
+    private bool _pendingSwapMagRemoved;
+    private bool _pendingSwapRestored;
+    private bool _swapInProgress;
+    private float _swapStartedAt;
+    private bool _swapCompleted;
 
     private Step(StepKind kind, Controller controller, Animator animator, bool pretendLoaded)
     {
@@ -114,6 +122,7 @@ internal sealed class Step
         get => _current;
         private set
         {
+            _current?.RestorePendingSwap();
             _current?._hold.Release(); // the game uses the same model again for other guns
             _current = value;
         }
@@ -549,6 +558,140 @@ internal sealed class Step
     /// <summary>The magazine is out and the hand is ready to put in the next one.</summary>
     public bool WaitsForMagazine => Waiting && _kind == StepKind.MagazineOut;
 
+    /// <summary>
+    /// The magazine was pulled out while the rig had no free space, holding it until the player presses reload
+    /// to perform UI Fixes' in-place swap (or cancels).
+    /// </summary>
+    public bool IsPendingSwap => _pendingSwap;
+
+    /// <summary>
+    /// Step 1 of a two-step UI Fixes in-place magazine swap: plays the pull-out animation and pauses with the
+    /// magazine out, without dropping it or inserting the next magazine yet.
+    /// </summary>
+    public static bool BeginPendingSwap(Controller controller)
+    {
+        var weapon = controller.Item;
+        var old = weapon?.GetCurrentMagazine();
+        var slot = weapon?.GetMagazineSlot();
+        if (weapon == null || old == null || slot == null || weapon.MustBoltBeOpennedForExternalReload
+            || controller.Blindfire || controller.CurrentOperation?.TryCast<Idling>() is not { } idling
+            || !TyfonCompat.CanSwap(controller))
+        {
+            return false;
+        }
+
+        var fromOpenCover = Current is { CoverOpened: true } open && open._controller == controller ? open : null;
+
+        idling.SetTriggerPressed(false);
+        idling.State = Player.EOperationState.Finished;
+        var operation = controller.InitiateOperation<PullOutMag>();
+        operation.Start(old, slot, Callbacks.Nothing);
+
+        Begin(StepKind.MagazineOut, controller);
+        if (Current == null)
+        {
+            return true;
+        }
+
+        Current._awaitsGame = false;
+        Current._pendingSwap = true;
+        Current._pendingSwapSlot = slot;
+        if (fromOpenCover != null)
+        {
+            Current._animator.ResetTrigger(MagazineOutTrigger);
+            if (Current._beltSound != null)
+            {
+                controller._weaponSoundPlayer?.SoundEventHandler(Current._beltSound);
+                Current._beltSound = null;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Step 2 of a two-step UI Fixes in-place swap: runs the swap transaction and transitions into insert.</summary>
+    public static bool CompletePendingSwap(Controller controller)
+    {
+        if (Current is not { _pendingSwap: true } step || step._controller != controller)
+        {
+            return false;
+        }
+
+        step._swapInProgress = true;
+        step._swapCompleted = true;
+        step._swapStartedAt = step._elapsed;
+        if (TyfonCompat.TrySwap(controller, skipPullOut: true, onFailed: step.FailPendingSwap))
+        {
+            return true;
+        }
+
+        step._swapInProgress = false;
+        step._swapCompleted = false;
+        return false;
+    }
+
+    private void FailPendingSwap()
+    {
+        if (Current != this)
+        {
+            return;
+        }
+
+        _swapInProgress = false;
+        _swapCompleted = false;
+        TyfonCompat.ClearSkipPullOut();
+        GoOn();
+    }
+
+    /// <summary>
+    /// If a deferred in-place swap is cancelled without pressing reload, the magazine never left the weapon slot in
+    /// inventory — restore its 3D mesh and animator flags so the gun remains visually and functionally intact.
+    /// </summary>
+    private void RestorePendingSwap()
+    {
+        if (!_pendingSwap || _swapCompleted || _pendingSwapRestored)
+        {
+            return;
+        }
+
+        _pendingSwapRestored = true;
+        TyfonCompat.ClearSkipPullOut();
+        try
+        {
+            if (_controller == null || _controller._player?.HandsController != _controller)
+            {
+                return;
+            }
+
+            var weapon = _controller.Item;
+            var mag = weapon?.GetCurrentMagazine();
+            var slot = _pendingSwapSlot ?? weapon?.GetMagazineSlot();
+            if (weapon == null || mag == null || slot == null)
+            {
+                return;
+            }
+
+            if (_pendingSwapMagRemoved && Singleton<ObjectsFactory>.Instantiated)
+            {
+                var magObj = Singleton<ObjectsFactory>.Instance.CreateItem(mag, true);
+                if (magObj != null)
+                {
+                    _controller.Firearms.SetupMod(slot, magObj);
+                }
+            }
+
+            var hands = _controller.FirearmsAnimator;
+            hands.SetMagInWeapon(true);
+            hands.SetAmmoOnMag(mag.Count);
+            hands.SetMagTypeCurrent(mag.magAnimationIndex);
+            _controller.RecalculateErgonomic();
+        }
+        catch (Exception ex)
+        {
+            Plugin.LogSource.LogWarning($"Could not restore magazine visual after cancelled swap: {ex}");
+        }
+    }
+
     /// <summary>Goes on with the animation, which brings the gun back to its normal position.</summary>
     public void GoOn()
     {
@@ -561,6 +704,11 @@ internal sealed class Step
         if (!Waiting)
         {
             return;
+        }
+
+        if (_pendingSwap && !_swapCompleted && _pendingSwapMagRemoved)
+        {
+            RestorePendingSwap();
         }
 
         Waiting = false;
@@ -657,7 +805,7 @@ internal sealed class Step
     }
 
     /// <summary>Cancelled while the magazine is still coming out: it falls to the ground instead of going into the gear.</summary>
-    private void LetGo() => _drops = _kind == StepKind.MagazineOut && _controller.CurrentOperation?.TryCast<PullOutMag>() != null;
+    private void LetGo() => _drops = !_pendingSwap && _kind == StepKind.MagazineOut && _controller.CurrentOperation?.TryCast<PullOutMag>() != null;
 
     /// <summary>
     /// The magazine is out of the gun, so the hand lets go of it and the gun comes back up at once. A belt-fed gun has its
@@ -682,6 +830,15 @@ internal sealed class Step
         operation.OnMagPuttedToRig(); // for the game it is in the gear for a moment, and is thrown out in the next frame
         _animator.CrossFadeInFixedTime(_idle, LeaveSeconds, layer, 0f);
         return true;
+    }
+
+    /// <summary>Releases a paused cover step before an in-place swap runs its own full animation.</summary>
+    public static void ReleaseForSwap(Controller controller)
+    {
+        if (Current is { _kind: StepKind.OpenCover } step && step._controller == controller)
+        {
+            Current = null;
+        }
     }
 
     /// <summary>The game started to put a magazine in. Goes on from where the gun waits.</summary>
@@ -1068,6 +1225,28 @@ internal sealed class Step
         var layer = FirearmsAnimator.HANDS_LAYER_INDEX;
         var state = Guns.StateOf(_animator!);
         var free = _controller!.CurrentOperation?.TryCast<Idling>() != null;
+        if (_pendingSwap && free && !_pendingSwapMagRemoved)
+        {
+            _pendingSwapMagRemoved = true;
+            if (_wentOn && !_swapCompleted)
+            {
+                RestorePendingSwap();
+            }
+        }
+
+        if (_swapInProgress)
+        {
+            if (_elapsed - _swapStartedAt > 1f)
+            {
+                FailPendingSwap();
+            }
+            else
+            {
+                _hold.Hold();
+                return;
+            }
+        }
+
         _moved |= state != _idle;
         if (_kind == StepKind.BreakAction)
         {

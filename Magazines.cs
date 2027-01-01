@@ -64,10 +64,19 @@ internal static class Magazines
                 return true;
             }
 
+            // With UI Fixes in-place swap enabled, normal unload (Alt+R) must never drop the magazine on the ground.
+            if (TyfonCompat.SwapsMags)
+            {
+                Plugin.LogSource.LogInfo(
+                    $"Keeping {old?.ShortName ?? "magazine"} in gun: no rig space and in-place swap unavailable ({TyfonCompat.LastFailReason}).");
+                return false;
+            }
+
             // The game would keep it in the gun. If the only problem is that no pocket has space, it falls to the ground.
             var weapon = controller.Item;
+            var hasSpace = old != null && HasSpace(controller._player, old);
             if (old == null || weapon.MalfState.State == Weapon.EMalfunctionState.Feed
-                || controller._player.MovementContext.StationaryWeapon != null || HasSpace(controller._player, old))
+                || controller._player.MovementContext.StationaryWeapon != null || hasSpace)
             {
                 return false;
             }
@@ -79,6 +88,7 @@ internal static class Magazines
             return false;
         }
 
+        Plugin.LogSource.LogInfo($"Dropping magazine {old?.ShortName} (drop={drop}, quick={Quick}).");
         player.InventoryController.ThrowItem(old, false, Callbacks.Nothing);
         return true;
     }
@@ -100,7 +110,7 @@ internal static class Magazines
 #endif
         while (next.MoveNext())
         {
-            if (all.Current.FindLocationForItem(magazine) != null)
+            if (all.Current != null && all.Current.FindLocationForItem(magazine) != null)
             {
                 return true;
             }
@@ -136,6 +146,7 @@ internal static class Magazines
             return;
         }
 
+        Plugin.LogSource.LogInfo($"Dropping magazine {magazine.ShortName} (unload interrupted by click).");
         player.InventoryController.ThrowItem(magazine, false, Callbacks.Nothing);
     }
 

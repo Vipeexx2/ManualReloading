@@ -10,4 +10,23 @@ internal static class Callbacks
 #else
     public static readonly Callback Nothing = _ => { };
 #endif
+
+    public static Callback OnFailure(Action onFailed) =>
+#if SPT5
+        (Action<IResult>)(result =>
+        {
+            if (result.Failed)
+            {
+                onFailed();
+            }
+        });
+#else
+        result =>
+        {
+            if (result.Failed)
+            {
+                onFailed();
+            }
+        };
+#endif
 }

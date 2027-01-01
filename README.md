@@ -29,7 +29,7 @@ Pump shotguns, the Mosin and other guns loaded round by round keep their normal 
 
 | Key | Action |
 |---|---|
-| Detach magazine | Take the magazine out. Without space for it, it drops to the ground |
+| Detach magazine | Take the magazine out. Without space for it, it drops to the ground. With Tyfon's UI Fixes *Reload Magazines In-Place* on, it is swapped with the next magazine in the rig instead |
 | Reload weapon | Put the next magazine in. With [Magazine Check Interrupt](https://sp-mod.com/mod/2643/magazine-check-interrupt), also while you hold the magazine to check it |
 | Unload chamber | Rack the gun. Throws out a round that is already in the chamber. Closes a belt-fed or break-action gun that is open |
 | Rack Key (set it in F12) | The same |
@@ -39,6 +39,8 @@ Pump shotguns, the Mosin and other guns loaded round by round keep their normal 
 All but the Rack Key are Tarkov's own, found in Settings > Controls. You can also set separate keys for unloading, inserting and racking in F12, or turn on Reload Key Does Every Step to use just one key.
 
 With ManualBolties or ManualShotguns installed, these three keys work there too: the Unload Key starts and stops loading, the Insert Key puts in one round, and the Rack Key works the bolt or pump and closes the gun.
+
+**Tyfon's UI Fixes.** When *Reload Magazines In-Place* is enabled (F12, section *I. Item Swapping*) and there is no room in the rig for the old magazine, taking it out pauses in the reload position without dropping it, and pressing reload swaps it in-place with the next compatible magazine in the rig (and if *Always Reload Magazines In-Place* is on, it swaps in-place even when there is space). Cancelling while waiting brings the gun back up with the old magazine still in it, and manual racking still applies if enabled. With the setting off, or on Quick reload, the normal behaviour is unchanged.
 
 ## Install
 
